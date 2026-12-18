@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
+import { usePricing } from '@/composables/usePricing'
+import { formatMonthly, pickTaxAmount } from '@/lib/price'
 import { ApiError } from '@/api/client'
 import type { ListItem } from '@/api/client'
 import type { operations } from '@/api/schema'
@@ -18,6 +20,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 type LBType = ListItem<operations['list_load_balancer_types'], 'load_balancer_types'>
 
 const { client, unwrap } = useApi()
+const { currency, taxMode, load: loadPricing } = usePricing()
+onMounted(() => void loadPricing())
 
 const items = ref<LBType[]>([])
 const loading = ref(false)
@@ -49,7 +53,9 @@ function openDetail(t: LBType) {
 
 function priceSummary(t: LBType): string {
   if (!t.prices.length) return '—'
-  return t.prices.map((p) => `${p.location}: ${p.price_monthly.gross}/mo`).join(', ')
+  return t.prices
+    .map((p) => `${p.location}: ${formatMonthly(pickTaxAmount(p.price_monthly, taxMode.value), currency.value)}/mo`)
+    .join(', ')
 }
 </script>
 

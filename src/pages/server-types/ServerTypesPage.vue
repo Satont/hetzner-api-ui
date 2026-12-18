@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
 import { usePagedResource } from '@/composables/usePagedResource'
+import { usePricing } from '@/composables/usePricing'
+import { formatHourly, formatMonthly, pickTaxAmount } from '@/lib/price'
 import type { ListItem } from '@/api/client'
 import type { operations } from '@/api/schema'
 import PageHeader from '@/components/shared/PageHeader.vue'
@@ -21,6 +23,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 type ServerType = ListItem<operations['list_server_types'], 'server_types'>
 
 const { client, unwrap } = useApi()
+const { currency, vatRate, taxMode, load: loadPricing } = usePricing()
+onMounted(() => void loadPricing())
 
 const nameFilter = ref('')
 
@@ -41,10 +45,12 @@ watch(nameFilter, () => {
   }, 300)
 })
 
-// Server type prices carry no currency field; the Hetzner Cloud API prices in EUR.
-const priceFormatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' })
-function fmtPrice(value: string): string {
-  return priceFormatter.format(Number(value))
+function fmtHourly(value: string): string {
+  return formatHourly(value, currency.value)
+}
+
+function fmtMonthly(value: string): string {
+  return formatMonthly(value, currency.value)
 }
 
 function fmtTraffic(bytes: number): string {
@@ -90,7 +96,7 @@ function openDetail(serverType: ServerType) {
             <TableHead>CPU</TableHead>
             <TableHead>Storage</TableHead>
             <TableHead>Deprecated</TableHead>
-            <TableHead>Prices (net)</TableHead>
+            <TableHead>Prices ({{ taxMode === 'gross' && vatRate > 0 ? 'gross' : 'net' }})</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -119,7 +125,7 @@ function openDetail(serverType: ServerType) {
               <div class="space-y-0.5 text-xs">
                 <div v-for="price in st.prices" :key="price.location" class="whitespace-nowrap">
                   <span class="font-mono text-muted-foreground">{{ price.location }}</span>
-                  {{ fmtPrice(price.price_hourly.net) }}/h · {{ fmtPrice(price.price_monthly.net) }}/mo
+                  {{ fmtHourly(pickTaxAmount(price.price_hourly, taxMode)) }}/h · {{ fmtMonthly(pickTaxAmount(price.price_monthly, taxMode)) }}/mo
                 </div>
               </div>
             </TableCell>
@@ -170,12 +176,12 @@ function openDetail(serverType: ServerType) {
                 <TableBody>
                   <TableRow v-for="price in selected.prices" :key="price.location">
                     <TableCell class="font-mono">{{ price.location }}</TableCell>
-                    <TableCell class="text-right">{{ fmtPrice(price.price_hourly.net) }}</TableCell>
-                    <TableCell class="text-right">{{ fmtPrice(price.price_hourly.gross) }}</TableCell>
-                    <TableCell class="text-right">{{ fmtPrice(price.price_monthly.net) }}</TableCell>
-                    <TableCell class="text-right">{{ fmtPrice(price.price_monthly.gross) }}</TableCell>
+                    <TableCell class="text-right">{{ fmtHourly(price.price_hourly.net) }}</TableCell>
+                    <TableCell class="text-right">{{ fmtHourly(price.price_hourly.gross) }}</TableCell>
+                    <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.net) }}</TableCell>
+                    <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.gross) }}</TableCell>
                     <TableCell class="text-right">{{ fmtTraffic(price.included_traffic) }}</TableCell>
-                    <TableCell class="text-right">{{ fmtPrice(price.price_per_tb_traffic.net) }}</TableCell>
+                    <TableCell class="text-right">{{ fmtMonthly(price.price_per_tb_traffic.net) }}</TableCell>
                   </TableRow>
                 </TableBody>
               </Table>

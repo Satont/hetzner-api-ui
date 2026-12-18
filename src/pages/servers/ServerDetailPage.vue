@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { useApi, ApiError } from '@/composables/useApi'
 import { runAction } from '@/composables/usePagedResource'
-import { formatHourly, formatMonthly, priceForLocation } from '@/lib/price'
+import { usePricing } from '@/composables/usePricing'
+import {
+  calculateServerPrice,
+  formatHourly,
+  formatMonthly,
+  formatServerPriceComponents,
+} from '@/lib/price'
 import type { ServerDetail } from './types'
 import { formatBytes } from './types'
 import PageHeader from '@/components/shared/PageHeader.vue'
@@ -26,14 +32,16 @@ const props = defineProps<{
 
 const router = useRouter()
 const { client, unwrap } = useApi()
+const { pricing, taxMode, load: loadPricing } = usePricing()
 
 const server = ref<ServerDetail | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-async function fetchServer() {
+async function fetchServer(refreshPricing = false) {
   loading.value = true
   error.value = null
+  if (refreshPricing) void loadPricing(true)
   try {
     const data = unwrap(await client().GET('/servers/{id}', { params: { path: { id: Number(props.id) } } }))
     server.value = data.server ?? null
@@ -46,12 +54,23 @@ async function fetchServer() {
   }
 }
 
-watch(() => props.id, fetchServer, { immediate: true })
+onMounted(() => void loadPricing())
+watch(() => props.id, () => void fetchServer(), { immediate: true })
 
 function priceLabel(current: ServerDetail): string | null {
-  const price = priceForLocation(current.server_type.prices, current.location.name)
-  if (!price) return null
-  return `${formatHourly(price.price_hourly.net)}/h · ${formatMonthly(price.price_monthly.net)}/mo (net, ${price.location})`
+  const breakdown = calculateServerPrice(current, pricing.value)
+  if (!breakdown) return null
+  const mode = taxMode.value
+  const { currency, vatRate, location } = breakdown
+  const taxTag = mode === 'gross' && vatRate > 0 ? `incl. ${vatRate}% VAT` : 'net'
+  const parts = formatServerPriceComponents(breakdown, mode)
+  const breakdownSuffix = parts.length > 1 ? ` — ${parts.join(' + ')}` : ''
+  const altMode = mode === 'net' ? 'gross' : 'net'
+  const altSuffix =
+    vatRate > 0
+      ? ` (${formatMonthly(breakdown.total.monthly[altMode], currency)}/mo ${altMode === 'gross' ? `incl. ${vatRate}% VAT` : 'net'})`
+      : ''
+  return `${formatHourly(breakdown.total.hourly[mode], currency)}/h · ${formatMonthly(breakdown.total.monthly[mode], currency)}/mo (${taxTag}, ${location})${breakdownSuffix}${altSuffix}`
 }
 
 const deleteOpen = ref(false)
@@ -77,7 +96,7 @@ async function confirmDelete() {
       :description="server ? `ID ${server.id} · ${server.server_type.description} in ${server.location.name}` : 'Server details'"
     >
       <StatusBadge v-if="server" :status="server.status" />
-      <Button variant="outline" size="sm" :disabled="loading" @click="fetchServer()">
+      <Button variant="outline" size="sm" :disabled="loading" @click="fetchServer(true)">
         <RefreshCw class="mr-2 size-4" />
         Refresh
       </Button>
@@ -88,7 +107,7 @@ async function confirmDelete() {
       </Button>
     </PageHeader>
 
-    <ErrorState v-if="error" :error="error" @retry="fetchServer()" />
+    <ErrorState v-if="error" :error="error" @retry="fetchServer(true)" />
 
     <div v-if="loading" class="space-y-3">
       <Skeleton v-for="i in 4" :key="i" class="h-9 w-full" />

@@ -5,7 +5,7 @@ import { useApi } from '@/composables/useApi'
 import { usePagedResource, runAction } from '@/composables/usePagedResource'
 import { usePricing } from '@/composables/usePricing'
 import { parseLabels, labelsToText } from '@/lib/labels'
-import { formatHourly, formatMonthly } from '@/lib/price'
+import { formatHourly, formatMonthly, pickTaxAmount } from '@/lib/price'
 import type { ListItem, RequestBody } from '@/api/client'
 import type { operations } from '@/api/schema'
 import PageHeader from '@/components/shared/PageHeader.vue'
@@ -54,7 +54,7 @@ const { items, loading, error, pageInfo, reload } = usePagedResource<Volume>(asy
 // --- locations for the create dialog ---
 const locations = ref<LocationItem[]>([])
 
-const { pricing, load: loadPricing } = usePricing()
+const { pricing, currency, taxMode, load: loadPricing } = usePricing()
 
 onMounted(async () => {
   void loadPricing()
@@ -65,15 +65,17 @@ onMounted(async () => {
 })
 
 const volumeMonthlyEstimate = computed(() => {
-  const perGb = pricing.value?.volume?.price_per_gb_month?.net
+  const price = pricing.value?.volume?.price_per_gb_month
+  const perGb = price ? pickTaxAmount(price, taxMode.value) : null
   const size = Number(createSize.value)
   if (!perGb || !Number.isFinite(size) || size <= 0) return null
   return size * Number(perGb)
 })
 
 const volumePerGbLabel = computed(() => {
-  const perGb = pricing.value?.volume?.price_per_gb_month?.net
-  return perGb ? formatHourly(Number(perGb)) : null
+  const price = pricing.value?.volume?.price_per_gb_month
+  const perGb = price ? pickTaxAmount(price, taxMode.value) : null
+  return perGb ? formatHourly(Number(perGb), currency.value) : null
 })
 
 // --- create ---
@@ -336,7 +338,7 @@ async function confirmDelete() {
             <Label for="vol-size">Size (GB)</Label>
             <Input id="vol-size" v-model="createSize" type="number" min="10" max="10240" required />
             <p v-if="volumeMonthlyEstimate !== null" class="text-xs text-muted-foreground">
-              ≈ {{ formatMonthly(volumeMonthlyEstimate) }}/mo
+              ≈ {{ formatMonthly(volumeMonthlyEstimate, currency) }}/mo
               <template v-if="volumePerGbLabel">({{ volumePerGbLabel }}/GB/mo)</template>
             </p>
           </div>

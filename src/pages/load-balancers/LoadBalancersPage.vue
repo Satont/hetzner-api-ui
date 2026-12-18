@@ -4,7 +4,8 @@ import { Plus, RefreshCw } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
 import { usePagedResource, runAction } from '@/composables/usePagedResource'
 import { parseLabels } from '@/lib/labels'
-import { formatHourly, formatMonthly, priceForLocation } from '@/lib/price'
+import { usePricing } from '@/composables/usePricing'
+import { formatHourly, formatMonthly, pickTaxAmount, priceForLocation } from '@/lib/price'
 import MaskedValue from '@/components/shared/MaskedValue.vue'
 import type { ListItem, RequestBody } from '@/api/client'
 import type { operations } from '@/api/schema'
@@ -35,6 +36,7 @@ type Location = ListItem<operations['list_locations'], 'locations'>
 type CreateLbBody = RequestBody<operations['create_load_balancer']>
 
 const { client, unwrap } = useApi()
+const { currency, vatRate, taxMode, load: loadPricing } = usePricing()
 
 const { items, loading, error, pageInfo, reload } = usePagedResource<LoadBalancer>(async ({ page, per_page }) => {
   const data = unwrap(await client().GET('/load_balancers', { params: { query: { page, per_page } } }))
@@ -69,7 +71,7 @@ const createTypePrice = computed(() => {
 
 function lbTypePriceLabel(type: LBType): string {
   const price = priceForLocation(type.prices, null)
-  return price ? `from ${formatHourly(price.price_hourly.net)}/h` : 'no pricing'
+  return price ? `from ${formatHourly(pickTaxAmount(price.price_hourly, taxMode.value), currency.value)}/h` : 'no pricing'
 }
 
 watch(createOpen, async (isOpen) => {
@@ -78,6 +80,7 @@ watch(createOpen, async (isOpen) => {
   const [types, locs] = await Promise.all([
     runAction(async () => unwrap(await client().GET('/load_balancer_types', {}))),
     runAction(async () => unwrap(await client().GET('/locations', {}))),
+    loadPricing(),
   ])
   createDataLoading.value = false
   if (types) {
@@ -217,8 +220,9 @@ function handleDeleted() {
               </SelectContent>
             </Select>
             <p v-if="createTypePrice" class="text-xs text-muted-foreground">
-              {{ formatHourly(createTypePrice.price_hourly.net) }}/h ·
-              {{ formatMonthly(createTypePrice.price_monthly.net) }}/mo net ({{ createTypePrice.location }})
+              {{ formatHourly(pickTaxAmount(createTypePrice.price_hourly, taxMode), currency) }}/h ·
+              {{ formatMonthly(pickTaxAmount(createTypePrice.price_monthly, taxMode), currency) }}/mo
+              {{ taxMode === 'gross' && vatRate > 0 ? `incl. ${vatRate}% VAT` : 'net' }} ({{ createTypePrice.location }})
             </p>
           </div>
           <div class="grid grid-cols-2 gap-4">

@@ -4,7 +4,7 @@ import { MoreHorizontal, Plus, RefreshCw } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
 import { usePricing } from '@/composables/usePricing'
 import MaskedValue from '@/components/shared/MaskedValue.vue'
-import { formatMonthly } from '@/lib/price'
+import { formatMonthly, pickTaxAmount } from '@/lib/price'
 import { usePagedResource, runAction } from '@/composables/usePagedResource'
 import { parseLabels, labelsToText } from '@/lib/labels'
 import type { ListItem, RequestBody } from '@/api/client'
@@ -56,7 +56,7 @@ const { items, loading, error, pageInfo, reload } = usePagedResource<FloatingIp>
 // --- locations for the create dialog ---
 const locations = ref<LocationItem[]>([])
 
-const { pricing, load: loadPricing } = usePricing()
+const { pricing, currency, taxMode, load: loadPricing } = usePricing()
 
 onMounted(async () => {
   void loadPricing()
@@ -83,7 +83,7 @@ const createPriceLabel = computed(() => {
   const cheapest = prices.reduce((min, p) => (Number(p.price_monthly.net) < Number(min.price_monthly.net) ? p : min))
   const price = exact ?? cheapest
   const prefix = exact ? '' : 'from '
-  return `${prefix}${formatMonthly(price.price_monthly.net)}/mo (${price.location})`
+  return `${prefix}${formatMonthly(pickTaxAmount(price.price_monthly, taxMode.value), currency.value)}/mo (${price.location})`
 })
 
 // --- create ---

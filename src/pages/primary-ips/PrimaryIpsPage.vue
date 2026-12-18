@@ -4,7 +4,7 @@ import { MoreHorizontal, Plus, RefreshCw } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
 import { usePricing } from '@/composables/usePricing'
 import MaskedValue from '@/components/shared/MaskedValue.vue'
-import { formatHourly, formatMonthly } from '@/lib/price'
+import { formatHourly, formatMonthly, pickTaxAmount } from '@/lib/price'
 import { usePagedResource, runAction } from '@/composables/usePagedResource'
 import { parseLabels, labelsToText } from '@/lib/labels'
 import type { ListItem, RequestBody, ResponseBody } from '@/api/client'
@@ -79,7 +79,7 @@ async function loadLocations() {
   }
 }
 
-const { pricing, load: loadPricing } = usePricing()
+const { pricing, currency, taxMode, load: loadPricing } = usePricing()
 
 onMounted(() => void loadPricing())
 
@@ -116,7 +116,7 @@ const createPriceLabel = computed(() => {
     : prices.reduce((min, entry) => (Number(entry.price_hourly.net) < Number(min.price_hourly.net) ? entry : min))
   if (!price) return null
   const prefix = location ? '' : 'from '
-  return `${prefix}${formatHourly(price.price_hourly.net)}/h · ${formatMonthly(price.price_monthly.net)}/mo (${price.location})`
+  return `${prefix}${formatHourly(pickTaxAmount(price.price_hourly, taxMode.value), currency.value)}/h · ${formatMonthly(pickTaxAmount(price.price_monthly, taxMode.value), currency.value)}/mo (${price.location})`
 })
 
 const createValid = computed(() => {

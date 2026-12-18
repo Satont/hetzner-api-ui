@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
-import { useApi } from '@/composables/useApi'
-import { ApiError, type ResponseItem } from '@/api/client'
-import type { operations } from '@/api/schema'
+import { usePricing } from '@/composables/usePricing'
+import { formatHourly, formatMonthly } from '@/lib/price'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ErrorState from '@/components/shared/ErrorState.vue'
 import KeyValue from '@/components/shared/KeyValue.vue'
@@ -14,32 +13,20 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-type Pricing = ResponseItem<operations['get_pricing'], 'pricing'>
+const { pricing, currency, loading, error, load: loadPricing } = usePricing()
 
-const { client, unwrap } = useApi()
-
-const pricing = ref<Pricing | null>(null)
-const loading = ref(false)
-const error = ref<string | null>(null)
-
-async function load() {
-  loading.value = true
-  error.value = null
-  try {
-    const data = unwrap(await client().GET('/pricing'))
-    pricing.value = data.pricing
-  } catch (e) {
-    error.value = e instanceof ApiError ? e.message : String(e)
-  } finally {
-    loading.value = false
-  }
+function load(force = false) {
+  void loadPricing(force)
 }
 
-onMounted(load)
+onMounted(() => load(false))
 
-function fmtPrice(value: string): string {
-  const currency = pricing.value?.currency ?? 'EUR'
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(Number(value))
+function fmtMonthly(value: string): string {
+  return formatMonthly(value, currency.value)
+}
+
+function fmtHourly(value: string): string {
+  return formatHourly(value, currency.value)
 }
 
 function fmtTraffic(bytes: number): string {
@@ -51,13 +38,13 @@ function fmtTraffic(bytes: number): string {
 <template>
   <div class="space-y-4">
     <PageHeader title="Pricing" description="Current prices for all billable Hetzner Cloud resources.">
-      <Button variant="outline" size="sm" :disabled="loading" @click="load()">
+      <Button variant="outline" size="sm" :disabled="loading" @click="load(true)">
         <RefreshCw class="mr-2 size-4" />
         Refresh
       </Button>
     </PageHeader>
 
-    <ErrorState v-if="error" :error="error" @retry="load()" />
+    <ErrorState v-if="error" :error="error" @retry="load(true)" />
 
     <div v-if="loading && !pricing" class="grid gap-4 lg:grid-cols-2">
       <Skeleton v-for="i in 4" :key="i" class="h-48 w-full" />
@@ -97,15 +84,15 @@ function fmtTraffic(bytes: number): string {
                 :items="[
                   {
                     label: 'Image per GB/month',
-                    value: `${fmtPrice(pricing.image.price_per_gb_month.net)} / ${fmtPrice(pricing.image.price_per_gb_month.gross)}`,
+                    value: `${fmtHourly(pricing.image.price_per_gb_month.net)} / ${fmtHourly(pricing.image.price_per_gb_month.gross)}`,
                   },
                   {
                     label: 'Volume per GB/month',
-                    value: `${fmtPrice(pricing.volume.price_per_gb_month.net)} / ${fmtPrice(pricing.volume.price_per_gb_month.gross)}`,
+                    value: `${fmtHourly(pricing.volume.price_per_gb_month.net)} / ${fmtHourly(pricing.volume.price_per_gb_month.gross)}`,
                   },
                   {
                     label: 'Floating IP per month',
-                    value: `${fmtPrice(pricing.floating_ip.price_monthly.net)} / ${fmtPrice(pricing.floating_ip.price_monthly.gross)}`,
+                    value: `${fmtMonthly(pricing.floating_ip.price_monthly.net)} / ${fmtMonthly(pricing.floating_ip.price_monthly.gross)}`,
                   },
                 ]"
               />
@@ -134,8 +121,8 @@ function fmtTraffic(bytes: number): string {
                     <TableRow v-for="price in entry.prices" :key="`${entry.type}-${price.location}`">
                       <TableCell class="uppercase">{{ entry.type }}</TableCell>
                       <TableCell class="font-mono">{{ price.location }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.net) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.gross) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.gross) }}</TableCell>
                     </TableRow>
                   </template>
                 </TableBody>
@@ -167,10 +154,10 @@ function fmtTraffic(bytes: number): string {
                     <TableRow v-for="price in entry.prices" :key="`${entry.type}-${price.location}`">
                       <TableCell class="uppercase">{{ entry.type }}</TableCell>
                       <TableCell class="font-mono">{{ price.location }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_hourly.net) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_hourly.gross) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.net) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.gross) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtHourly(price.price_hourly.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtHourly(price.price_hourly.gross) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.gross) }}</TableCell>
                     </TableRow>
                   </template>
                 </TableBody>
@@ -203,12 +190,12 @@ function fmtTraffic(bytes: number): string {
                   <TableBody>
                     <TableRow v-for="price in lbType.prices" :key="price.location">
                       <TableCell class="font-mono">{{ price.location }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_hourly.net) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_hourly.gross) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.net) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.gross) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtHourly(price.price_hourly.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtHourly(price.price_hourly.gross) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.gross) }}</TableCell>
                       <TableCell class="text-right">{{ fmtTraffic(price.included_traffic) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_per_tb_traffic.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_per_tb_traffic.net) }}</TableCell>
                     </TableRow>
                   </TableBody>
                 </Table>
@@ -241,12 +228,12 @@ function fmtTraffic(bytes: number): string {
                   <TableBody>
                     <TableRow v-for="price in serverType.prices" :key="price.location">
                       <TableCell class="font-mono">{{ price.location }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_hourly.net) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_hourly.gross) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.net) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_monthly.gross) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtHourly(price.price_hourly.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtHourly(price.price_hourly.gross) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_monthly.gross) }}</TableCell>
                       <TableCell class="text-right">{{ fmtTraffic(price.included_traffic) }}</TableCell>
-                      <TableCell class="text-right">{{ fmtPrice(price.price_per_tb_traffic.net) }}</TableCell>
+                      <TableCell class="text-right">{{ fmtMonthly(price.price_per_tb_traffic.net) }}</TableCell>
                     </TableRow>
                   </TableBody>
                 </Table>

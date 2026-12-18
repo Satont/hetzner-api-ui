@@ -2,8 +2,16 @@
 import { computed, ref, watch } from 'vue'
 import { useApi } from '@/composables/useApi'
 import { runAction } from '@/composables/usePagedResource'
+import { usePricing } from '@/composables/usePricing'
 import { parseLabels } from '@/lib/labels'
-import { formatHourly, formatMonthly, priceForLocation } from '@/lib/price'
+import {
+  calculateServerPrice,
+  formatHourly,
+  formatMonthly,
+  formatServerPriceComponents,
+  pickTaxAmount,
+  priceForLocation,
+} from '@/lib/price'
 import type { operations } from '@/api/schema'
 import type { RequestBody } from '@/api/client'
 import type { Image, Location, Network, ServerType, SshKey } from './types'
@@ -33,6 +41,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ created: [] }>()
 
 const { client, unwrap } = useApi()
+const { pricing, currency, taxMode, load: loadPricing } = usePricing()
 
 // --- selectable options ---
 const serverTypes = ref<ServerType[]>([])
@@ -57,6 +66,7 @@ async function loadOptions() {
       unwrap(await client().GET('/locations', { params: { query: { per_page: 100 } } })),
       unwrap(await client().GET('/ssh_keys', { params: { query: { per_page: 100 } } })),
       unwrap(await client().GET('/networks', { params: { query: { per_page: 100 } } })),
+      loadPricing(),
     ])
     serverTypes.value = typesData.server_types ?? []
     images.value = imagesData.images ?? []
@@ -78,6 +88,8 @@ const name = ref('')
 const serverType = ref('')
 const image = ref('')
 const location = ref('')
+const enableIpv4 = ref(true)
+const enableIpv6 = ref(true)
 const selectedSshKeys = ref<string[]>([])
 const selectedNetworks = ref<number[]>([])
 const userData = ref('')
@@ -87,15 +99,31 @@ const creating = ref(false)
 
 const selectedType = computed(() => serverTypes.value.find((t) => t.name === serverType.value))
 
-const selectedTypePrice = computed(() => {
+const selectedPriceBreakdown = computed(() => {
   const type = selectedType.value
   if (!type) return null
-  return priceForLocation(type.prices, location.value || null)
+  return calculateServerPrice(
+    {
+      server_type: type,
+      location: { name: location.value || '' },
+      public_net: {
+        ipv4: enableIpv4.value ? {} : null,
+        ipv6: enableIpv6.value ? {} : null,
+      },
+      backup_window: null,
+    },
+    pricing.value,
+  )
+})
+
+const selectedPriceComponents = computed(() => {
+  if (!selectedPriceBreakdown.value) return []
+  return formatServerPriceComponents(selectedPriceBreakdown.value, taxMode.value)
 })
 
 function typePriceLabel(type: ServerType): string {
   const price = priceForLocation(type.prices, null)
-  return price ? `from ${formatHourly(price.price_hourly.net)}/h` : 'no pricing'
+  return price ? `from ${formatHourly(pickTaxAmount(price.price_hourly, taxMode.value), currency.value)}/h` : 'no pricing'
 }
 
 const filteredImages = computed(() => {
@@ -140,6 +168,8 @@ function resetForm() {
   serverType.value = ''
   image.value = ''
   location.value = ''
+  enableIpv4.value = true
+  enableIpv6.value = true
   selectedSshKeys.value = []
   selectedNetworks.value = []
   userData.value = ''
@@ -154,6 +184,10 @@ async function submit() {
     server_type: serverType.value,
     image: image.value,
     start_after_create: startAfterCreate.value,
+    public_net: {
+      enable_ipv4: enableIpv4.value,
+      enable_ipv6: enableIpv6.value,
+    },
     ...(location.value ? { location: location.value } : {}),
     ...(selectedSshKeys.value.length ? { ssh_keys: selectedSshKeys.value } : {}),
     ...(selectedNetworks.value.length ? { networks: selectedNetworks.value } : {}),
@@ -205,9 +239,14 @@ async function submit() {
             </Select>
             <p v-if="selectedType" class="text-xs text-muted-foreground">
               {{ selectedType.architecture }}
-              <template v-if="selectedTypePrice">
-                · {{ formatHourly(selectedTypePrice.price_hourly.net) }}/h ·
-                {{ formatMonthly(selectedTypePrice.price_monthly.net) }}/mo net ({{ selectedTypePrice.location }})
+              <template v-if="selectedPriceBreakdown">
+                · {{ formatHourly(selectedPriceBreakdown.total.hourly[taxMode], selectedPriceBreakdown.currency) }}/h ·
+                {{ formatMonthly(selectedPriceBreakdown.total.monthly[taxMode], selectedPriceBreakdown.currency) }}/mo
+                {{ taxMode === 'gross' && selectedPriceBreakdown.vatRate > 0 ? `incl. ${selectedPriceBreakdown.vatRate}% VAT` : 'net' }}
+                ({{ selectedPriceBreakdown.location }})
+                <template v-if="selectedPriceComponents.length > 1">
+                  — {{ selectedPriceComponents.join(' + ') }}
+                </template>
               </template>
             </p>
           </div>
@@ -241,6 +280,23 @@ async function submit() {
                 </SelectItem>
               </SelectContent>
             </Select>
+          </div>
+
+          <div class="space-y-2">
+            <Label>Public network</Label>
+            <div class="flex flex-wrap items-center gap-4 rounded-md border p-3">
+              <div class="flex items-center gap-2">
+                <Checkbox id="srv-ipv4" v-model="enableIpv4" />
+                <Label for="srv-ipv4" class="font-normal">Public IPv4</Label>
+              </div>
+              <div class="flex items-center gap-2">
+                <Checkbox id="srv-ipv6" v-model="enableIpv6" />
+                <Label for="srv-ipv6" class="font-normal">Public IPv6</Label>
+              </div>
+            </div>
+            <p v-if="!enableIpv4 && !enableIpv6 && !selectedNetworks.length" class="text-xs text-muted-foreground">
+              Without a public IP, attach at least one private network below.
+            </p>
           </div>
 
           <div v-if="sshKeys.length" class="space-y-2">

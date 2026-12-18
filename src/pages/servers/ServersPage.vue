@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, RefreshCw } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
 import { usePagedResource } from '@/composables/usePagedResource'
-import { formatHourly, formatMonthly, priceForLocation } from '@/lib/price'
+import { usePricing } from '@/composables/usePricing'
+import {
+  calculateServerPrice,
+  formatHourly,
+  formatMonthly,
+  formatServerPriceTooltip,
+  serverPriceAddonNames,
+} from '@/lib/price'
 import type { Server } from './types'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import PaginationBar from '@/components/shared/PaginationBar.vue'
@@ -16,9 +23,11 @@ import CreateServerDialog from './CreateServerDialog.vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 const { client, unwrap } = useApi()
 const router = useRouter()
+const { pricing, vatRate, taxMode, load: loadPricing } = usePricing()
 
 const { items, loading, error, pageInfo, reload } = usePagedResource<Server>(async ({ page, per_page }) => {
   const data = unwrap(
@@ -27,23 +36,32 @@ const { items, loading, error, pageInfo, reload } = usePagedResource<Server>(asy
   return { items: data.servers ?? [], pagination: data.meta?.pagination ?? {} }
 })
 
+onMounted(() => void loadPricing())
+
+function refreshAll() {
+  void loadPricing(true)
+  void reload()
+}
+
 const createOpen = ref(false)
 
-function serverPriceLabel(server: Server): string | null {
-  const price = priceForLocation(server.server_type.prices, server.location.name)
-  return price ? `${formatHourly(price.price_hourly.net)}/h` : null
-}
-
-function serverMonthlyLabel(server: Server): string | null {
-  const price = priceForLocation(server.server_type.prices, server.location.name)
-  return price ? `${formatMonthly(price.price_monthly.net)}/mo` : null
-}
+const rows = computed(() =>
+  items.value.map((server) => {
+    const price = calculateServerPrice(server, pricing.value)
+    const addons = price ? serverPriceAddonNames(price) : []
+    return {
+      server,
+      price,
+      addonsHint: addons.length ? `+${addons.join(', ')}` : null,
+    }
+  }),
+)
 </script>
 
 <template>
   <div class="space-y-4">
     <PageHeader title="Servers" description="Virtual servers running in your Hetzner Cloud project.">
-      <Button variant="outline" size="sm" :disabled="loading" @click="reload()">
+      <Button variant="outline" size="sm" :disabled="loading" @click="refreshAll()">
         <RefreshCw class="mr-2 size-4" />
         Refresh
       </Button>
@@ -53,7 +71,7 @@ function serverMonthlyLabel(server: Server): string | null {
       </Button>
     </PageHeader>
 
-    <ErrorState v-if="error" :error="error" @retry="reload()" />
+    <ErrorState v-if="error" :error="error" @retry="refreshAll()" />
 
     <div class="rounded-md border">
       <Table>
@@ -63,7 +81,12 @@ function serverMonthlyLabel(server: Server): string | null {
             <TableHead>Status</TableHead>
             <TableHead>Public IPv4</TableHead>
             <TableHead>Type</TableHead>
-            <TableHead>Price</TableHead>
+            <TableHead>
+              Price
+              <span v-if="vatRate > 0" class="font-normal text-muted-foreground">
+                ({{ taxMode === 'gross' ? 'gross' : 'net' }})
+              </span>
+            </TableHead>
             <TableHead>Location</TableHead>
             <TableHead>Labels</TableHead>
             <TableHead>Created</TableHead>
@@ -79,7 +102,7 @@ function serverMonthlyLabel(server: Server): string | null {
             <TableCell colspan="8" class="py-8 text-center text-muted-foreground">No servers.</TableCell>
           </TableRow>
           <TableRow
-            v-for="server in items"
+            v-for="{ server, price, addonsHint } in rows"
             v-else
             :key="server.id"
             class="cursor-pointer"
@@ -90,9 +113,23 @@ function serverMonthlyLabel(server: Server): string | null {
             <TableCell><MaskedValue :value="server.public_net.ipv4?.ip" /></TableCell>
             <TableCell>{{ server.server_type.name }}</TableCell>
             <TableCell>
-              <template v-if="serverPriceLabel(server)">
-                <div>{{ serverPriceLabel(server) }}</div>
-                <div class="text-xs text-muted-foreground">{{ serverMonthlyLabel(server) }}</div>
+              <template v-if="price">
+                <Tooltip>
+                  <TooltipTrigger as-child>
+                    <div class="inline-block">
+                      <div>
+                        {{ formatHourly(price.total.hourly[taxMode], price.currency) }}/h
+                      </div>
+                      <div class="text-xs text-muted-foreground">
+                        {{ formatMonthly(price.total.monthly[taxMode], price.currency) }}/mo
+                        <span v-if="addonsHint">· {{ addonsHint }}</span>
+                      </div>
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent class="whitespace-pre-line">
+                    {{ formatServerPriceTooltip(price, taxMode) }}
+                  </TooltipContent>
+                </Tooltip>
               </template>
               <span v-else class="text-muted-foreground">—</span>
             </TableCell>
